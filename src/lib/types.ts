@@ -90,7 +90,7 @@ export interface TripSummary {
 
 export interface Profile {
   player: Player;
-  stats: { trips: number; distanceM: number; collected: number; quests: number; legendary: number };
+  stats: { trips: number; distanceM: number; collected: number; quests: number; legendary: number; bestHaul: number };
   badges: Badge[];
   history: TripSummary[];
   collection: { name: string; emoji: string; rarity: Rarity; count: number }[];

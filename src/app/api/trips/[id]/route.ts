@@ -105,7 +105,11 @@ export const PATCH = handle<Ctx>(async (req, ctx) => {
       if (!pos || distance(pos, trip.route.coords[trip.route.coords.length - 1]) > 200) {
         throw new ApiError("You're not at the destination yet.");
       }
-      const bonus = Math.round(30 + Math.min(trip.distanceM / 100, 500));
+      const [{ n: haul }] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(checkpoints)
+        .where(and(eq(checkpoints.tripId, trip.id), sql`${checkpoints.collectedAt} is not null`));
+      const bonus = Math.round(30 + Math.min(trip.distanceM / 100, 500)) + haul * 15;
       const done = await db
         .update(trips)
         .set({ status: "completed", updatedAt: new Date() })

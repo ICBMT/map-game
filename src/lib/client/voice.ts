@@ -103,26 +103,64 @@ export function listen(onHeard: (text: string) => void, onStop: (reason: string)
 
 let audio: AudioContext | null = null;
 
-export function chime(big = false) {
+function tone(freq: number, at: number, dur: number, vol = 0.18, type: OscillatorType = "triangle") {
+  if (!audio) return;
+  const osc = audio.createOscillator();
+  const gain = audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, at);
+  gain.gain.setValueAtTime(vol, at);
+  gain.gain.exponentialRampToValueAtTime(0.001, at + dur);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(at);
+  osc.stop(at + dur + 0.02);
+}
+
+function withAudio(fn: (start: number) => void) {
   if (muted) return;
   try {
     audio ??= new AudioContext();
     void audio.resume();
-    const notes = big ? [523, 659, 784, 1047, 1319] : [784, 1047, 1319];
-    notes.forEach((f, i) => {
-      const at = audio!.currentTime + i * 0.09;
-      const osc = audio!.createOscillator();
-      const gain = audio!.createGain();
-      osc.type = "triangle";
-      osc.frequency.value = f;
-      gain.gain.setValueAtTime(0.18, at);
-      gain.gain.exponentialRampToValueAtTime(0.001, at + 0.35);
-      osc.connect(gain).connect(audio!.destination);
-      osc.start(at);
-      osc.stop(at + 0.36);
-    });
+    fn(audio.currentTime);
   } catch {
     // audio is a nicety
+  }
+}
+
+/** Rarer loot, richer arpeggio — the pickup should sound like the rarity looks. */
+export function rewardSound(rarity: "common" | "rare" | "epic" | "legendary" | string = "rare") {
+  const arp: Record<string, number[]> = {
+    common: [659, 880],
+    rare: [659, 880, 1175],
+    epic: [587, 880, 1175, 1568],
+    legendary: [523, 659, 784, 1047, 1319, 1568],
+  };
+  const notes = arp[rarity] ?? arp.rare;
+  withAudio((t) => notes.forEach((f, i) => tone(f, t + i * 0.08, 0.4, rarity === "legendary" ? 0.2 : 0.16)));
+  haptic(rarity === "legendary" ? [70, 60, 140] : rarity === "epic" ? [55, 40, 90] : 35);
+}
+
+export function popSound() {
+  withAudio((t) => tone(520, t, 0.12, 0.12, "sine"));
+}
+
+/** Little fanfare for arrivals and level-ups. */
+export function fanfare() {
+  withAudio((t) => [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, t + i * 0.11, 0.5, 0.18)));
+  haptic([40, 50, 40, 50, 120]);
+}
+
+/** Backwards-compatible helper: big = fanfare-ish arpeggio. */
+export function chime(big = false) {
+  if (big) fanfare();
+  else rewardSound("rare");
+}
+
+export function haptic(pattern: number | number[]) {
+  try {
+    navigator.vibrate?.(pattern);
+  } catch {
+    // unsupported
   }
 }
 

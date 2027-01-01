@@ -61,14 +61,21 @@ export default function Tracker({ shareId }: { shareId: string }) {
       />
       <div className="panel turn">
         <span className="turn-icon">📡</span>
-        <div>
-          <b className="block">{error || (live ? `${live.name} → ${live.toName}` : "Connecting…")}</b>
+        <div className="min-w-0">
+          <b className="block truncate">{error || (live ? `${live.name} → ${live.toName}` : "Connecting…")}</b>
           {live && (
-            <span className="text-sm">
-              {live.status === "active" ? "Live now" : live.status === "completed" ? "Arrived safely 🎉" : "Trip not active"} · 💎 {live.collected}/{live.total}
+            <span className="mt-1 flex flex-wrap items-center gap-1.5">
+              {live.status === "active" ? (
+                <span className="chip hot" style={{ "--loot": "#22c55e" } as React.CSSProperties}>● Live now</span>
+              ) : live.status === "completed" ? (
+                <span className="chip">🎉 Arrived safely</span>
+              ) : (
+                <span className="chip">Trip not active</span>
+              )}
+              <span className="chip tnum">💎 {live.collected}/{live.total}</span>
             </span>
           )}
-          {live?.status === "active" && <span className="muted block text-xs">Last update {new Date(live.updatedAt).toLocaleTimeString()}</span>}
+          {live?.status === "active" && <span className="muted mt-1 block text-xs">Last update {new Date(live.updatedAt).toLocaleTimeString()}</span>}
         </div>
       </div>
       {live?.position && (

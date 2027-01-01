@@ -165,7 +165,26 @@ export function makeCheckpoint(
   };
 }
 
-/** Evenly spread reward points along a route, skipping anywhere already covered. */
+/**
+ * Treasure spacing — deliberately sparse so every gem feels earned.
+ * Roughly one reward per spacing metres, capped per mode, with a gentle
+ * random jitter so they never feel metronome-regular, and nudged away
+ * from turn instructions so the driver isn't asked to hunt mid-manoeuvre.
+ */
+export const REWARD_PLAN: Record<TravelMode, { spacing: number; max: number }> = {
+  foot: { spacing: 850, max: 5 },
+  bike: { spacing: 1400, max: 6 },
+  car: { spacing: 2200, max: 7 },
+};
+
+/** How many gems a route of `total` metres should carry for this mode. */
+export function rewardCount(total: number, mode: TravelMode): number {
+  const { spacing, max } = REWARD_PLAN[mode];
+  if (total < spacing * 0.55) return 0; // a short hop earns just the finish chest
+  return Math.max(1, Math.min(max, Math.round(total / spacing)));
+}
+
+/** Evenly spread (but jittered) reward points, skipping anywhere already covered. */
 export function spreadCheckpoints(
   route: Route,
   mode: TravelMode,
@@ -174,15 +193,27 @@ export function spreadCheckpoints(
 ): NewCheckpoint[] {
   const cum = cumulative(route.coords);
   const total = cum[cum.length - 1];
-  const minGap = mode === "foot" ? 100 : mode === "bike" ? 180 : 250;
-  const count = Math.max(2, Math.min(24, Math.floor(total / minGap)));
+  const count = rewardCount(total, mode);
+  if (!count) return [];
   const gap = total / (count + 1);
+  const turnOffsets = route.steps.map((s) => s.offset);
   const taken = [...existing];
   const out: NewCheckpoint[] = [];
+  let prevOffset = 0;
   for (let i = 1; i <= count; i++) {
-    const { point } = pointAt(route.coords, cum, gap * i);
-    if (taken.some((t) => distance(t, point) < gap * 0.5)) continue;
+    // Jitter ±16% of the gap, then keep a minimum separation from the last gem.
+    let offset = gap * i + (Math.random() * 2 - 1) * gap * 0.16;
+    offset = Math.max(offset, prevOffset + gap * 0.55, gap * 0.35);
+    offset = Math.min(offset, total - gap * 0.35);
+    // Don't park a gem right on top of a turn.
+    for (const t of turnOffsets) {
+      if (Math.abs(offset - t) < 80) offset = Math.min(total - gap * 0.35, t + 110);
+    }
+    if (offset <= prevOffset) continue;
+    const { point } = pointAt(route.coords, cum, offset);
+    if (taken.some((t) => distance(t, point) < Math.min(gap * 0.45, 300))) continue;
     taken.push(point);
+    prevOffset = offset;
     out.push(makeCheckpoint(point, mode, { questId }));
   }
   return out;
@@ -202,7 +233,8 @@ export function questCheckpoints(quest: Quest, route: Route, base: LngLat[], mod
 }
 
 export function finishChest(to: LngLat, mode: TravelMode) {
-  return makeCheckpoint(to, mode, { kind: "chest", rarity: "rare", name: "Destination Chest", emoji: "🎁" });
+  // Arriving always pays out an epic-or-better chest — a proper finale.
+  return makeCheckpoint(to, mode, { kind: "chest", rarity: "epic", name: "Destination Chest", emoji: "🎁" });
 }
 
 export { minDistToRoute, findPois };

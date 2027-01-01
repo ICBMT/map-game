@@ -1,7 +1,7 @@
 // WanderQuest service worker: fast reloads and an offline shell on any domain.
-const SHELL = "wq-shell-v1";
-const ASSETS = "wq-assets-v1";
-const TILES = "wq-tiles-v1";
+const SHELL = "wq-shell-v2";
+const ASSETS = "wq-assets-v2";
+const TILES = "wq-tiles-v2";
 const PRECACHE = [
   "/",
   "/manifest.webmanifest",

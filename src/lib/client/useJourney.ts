@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cumulative, distance, formatDuration, pointAt, projectRoute, projectSegment, speakDistance } from "@/lib/geo";
 import type { Checkpoint, LngLat, Quest, Route, TravelMode, Trip } from "@/lib/types";
 import { api, storage } from "./api";
-import { chime, speak, unlockAudio } from "./voice";
+import { fanfare, popSound, rewardSound, speak, unlockAudio } from "./voice";
 
 export type Phase = "idle" | "planning" | "preview" | "navigating" | "arrived";
 
@@ -29,7 +29,31 @@ const TRIP_KEY = "wq_trip";
 const fresh = (): Session => ({ xp: 0, coins: 0, items: [], bonus: 0 });
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
-export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: Checkpoint, xp: number) => void; refresh: () => void }) {
+export interface CollectMeta {
+  streak: number;
+  multiplier: number;
+  coins: number;
+}
+
+export interface GpsQuality {
+  /** 1 (weak) – 4 (excellent) signal bars. */
+  bars: number;
+  label: string;
+  accuracy: number;
+}
+
+export function gpsQualityOf(accuracy: number): GpsQuality {
+  if (accuracy <= 15) return { bars: 4, label: "Excellent", accuracy };
+  if (accuracy <= 35) return { bars: 3, label: "Good", accuracy };
+  if (accuracy <= 80) return { bars: 2, label: "Fair", accuracy };
+  return { bars: 1, label: "Weak", accuracy };
+}
+
+export function useJourney(opts: {
+  toast: (msg: string) => void;
+  celebrate: (c: Checkpoint, xp: number, meta: CollectMeta) => void;
+  refresh: () => void;
+}) {
   const [trip, setTripState] = useState<Trip | null>(null);
   const [phase, setPhaseState] = useState<Phase>("idle");
   const [gps, setGps] = useState<Fix | null>(null);
@@ -41,6 +65,8 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
   const [simulating, setSimulating] = useState(false);
   const [simRate, setSimRate] = useState(3);
   const [busy, setBusy] = useState(false);
+  const [offRoute, setOffRoute] = useState(false);
+  const [smoothSpeed, setSmoothSpeed] = useState(0);
 
   const tripRef = useRef<Trip | null>(null);
   const phaseRef = useRef<Phase>("idle");
@@ -61,6 +87,7 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
     session: fresh(),
     pending: new Map<string, Promise<void>>(),
     retryAt: new Map<string, number>(),
+    speedSmooth: null as number | null,
   });
   const offerRef = useRef<Quest | null>(null);
   const cumRef = useRef<{ route: Route; cum: number[] } | null>(null);
@@ -95,10 +122,13 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
       const r = run.current;
       const t = tripRef.current;
       if (!t || r.pending.has(cp.id) || (r.retryAt.get(cp.id) ?? 0) > Date.now()) return;
-      const job = api<{ xp: number; coins: number; questBonus: number }>(`/api/trips/${t.id}/collect`, {
-        method: "POST",
-        body: { checkpointId: cp.id, position: at },
-      })
+      const job = api<{ xp: number; coins: number; questBonus: number; streak?: number; multiplier?: number }>(
+        `/api/trips/${t.id}/collect`,
+        {
+          method: "POST",
+          body: { checkpointId: cp.id, position: at },
+        },
+      )
         .then((res) => {
           const cur = tripRef.current;
           if (cur) setTrip({ ...cur, checkpoints: cur.checkpoints.map((c) => (c.id === cp.id ? { ...c, collected: true } : c)) });
@@ -110,12 +140,14 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
             items: [...r.session.items, cp],
           };
           setSession(r.session);
-          chime(cp.rarity === "legendary" || cp.kind !== "gem");
-          optsRef.current.celebrate(cp, res.xp);
+          rewardSound(cp.rarity);
+          const meta: CollectMeta = { streak: res.streak ?? 0, multiplier: res.multiplier ?? 1, coins: res.coins };
+          optsRef.current.celebrate(cp, res.xp, meta);
+          const streakLine = meta.multiplier > 1.05 ? ` Streak bonus times ${meta.multiplier.toFixed(1)}!` : "";
           speak(
             res.questBonus
-              ? `Side quest complete! You found the ${cp.rarity} ${cp.name}. Plus ${res.xp} X P!`
-              : `${cp.rarity === "common" ? "Nice!" : "Wow!"} You collected ${cp.name}. Plus ${res.xp} X P.`,
+              ? `Side quest complete! You found the ${cp.rarity} ${cp.name}. Plus ${res.xp} X P!${streakLine}`
+              : `${cp.rarity === "common" ? "Nice!" : "Wow!"} You collected ${cp.name}. Plus ${res.xp} X P.${streakLine}`,
           );
           optsRef.current.refresh();
         })
@@ -140,6 +172,7 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
         r.offset = 0;
         r.spoken.clear();
         r.offCount = 0;
+        setOffRoute(false);
         setProgress(0);
         setTrip({ ...next, status: t.status });
         return true;
@@ -175,7 +208,7 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
         optsRef.current.toast((e as Error).message);
       }
       storage.set(TRIP_KEY, null);
-      chime(true);
+      fanfare();
       speak(`You have arrived at ${t.toName}. Amazing adventure! You collected ${r.session.items.length} treasures.`);
       optsRef.current.refresh();
     },
@@ -195,6 +228,10 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
       if (onRoute) r.offset = proj.offset;
       setProgress(r.offset);
       setNav(fix);
+      if (fix.speed > 0) {
+        r.speedSmooth = r.speedSmooth === null ? fix.speed : r.speedSmooth * 0.65 + fix.speed * 0.35;
+        setSmoothSpeed(r.speedSmooth);
+      }
       setTrail((tr) => (tr.length && distance(tr[tr.length - 1], point) < 10 ? tr : [...tr.slice(-3000), point]));
 
       // Rewards: test the whole segment travelled so fast drivers don't skip any.
@@ -232,7 +269,7 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
         if (q) {
           r.offerAt = Date.now();
           showOffer(q);
-          chime();
+          popSound();
           speak(
             `Side quest! ${q.title}. ${q.story} It adds about ${formatDuration(q.extraDuration)}, for ${q.bonusXp} bonus X P. Say accept, or decline.`,
           );
@@ -246,6 +283,7 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
       // Off route (real GPS only).
       if (!r.simulate) {
         r.offCount = onRoute ? 0 : r.offCount + 1;
+        setOffRoute(r.offCount >= 2);
         if (r.offCount >= 4 && Date.now() - r.lastReroute > 20000) {
           r.lastReroute = Date.now();
           speak("Recalculating your route.", true);
@@ -283,12 +321,22 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
       if (watchId.current !== null) return;
       let prev: LngLat | null = null;
       let heading = 0;
+      // Circular smoothing: raw GPS headings swing wildly at low speed.
+      const smoothHeading = (from: number, to: number, alpha: number) => {
+        const d = ((to - from + 540) % 360) - 180;
+        return (from + d * alpha + 360) % 360;
+      };
       watchId.current = navigator.geolocation.watchPosition(
         (p) => {
           const point: LngLat = [p.coords.longitude, p.coords.latitude];
-          if (p.coords.heading !== null && (p.coords.speed ?? 0) > 1) heading = p.coords.heading;
+          let rawHeading: number | null = null;
+          if (p.coords.heading !== null && (p.coords.speed ?? 0) > 1) rawHeading = p.coords.heading;
           else if (prev && distance(prev, point) > 6) {
-            heading = (Math.atan2((point[0] - prev[0]) * Math.cos((point[1] * Math.PI) / 180), point[1] - prev[1]) * 180) / Math.PI;
+            rawHeading =
+              (Math.atan2((point[0] - prev[0]) * Math.cos((point[1] * Math.PI) / 180), point[1] - prev[1]) * 180) / Math.PI;
+          }
+          if (rawHeading !== null) {
+            heading = smoothHeading(heading, rawHeading, (p.coords.speed ?? 0) > 3 ? 0.7 : 0.4);
           }
           if (!prev || distance(prev, point) > 6) prev = point;
           const fix = { point, heading, speed: p.coords.speed ?? 0, accuracy: p.coords.accuracy };
@@ -383,11 +431,14 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
       offered: false,
       session: fresh(),
       retryAt: new Map(),
+      speedSmooth: null,
     };
     setSession(fresh());
     setProgress(0);
     setTrail([]);
     setNav(null);
+    setOffRoute(false);
+    setSmoothSpeed(0);
   };
 
   const plan = useCallback(
@@ -509,8 +560,30 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
     if (!trip) return null;
     const i = trip.route.steps.findIndex((s, n) => n > 0 && s.offset > progress + 8);
     const s = trip.route.steps[i];
-    return s ? { ...s, distance: s.offset - progress, then: trip.route.steps[i + 1] } : null;
+    return s ? { ...s, distance: s.offset - progress, then: trip.route.steps[i + 1], index: i } : null;
   }, [trip, progress]);
+
+  /** Nearest uncollected gem still ahead on this route ("treasure radar"). */
+  const nextTreasure = useMemo(() => {
+    if (!trip) return null;
+    const cum = cumulative(trip.route.coords);
+    let best: { cp: Checkpoint; distance: number } | null = null;
+    for (const cp of trip.checkpoints) {
+      if (cp.collected || cp.kind === "chest") continue;
+      if (cp.questId && cp.questId !== trip.activeQuestId) continue;
+      const proj = projectRoute([cp.lng, cp.lat], trip.route.coords, cum, progress, 3000);
+      const ahead = proj.offset - progress;
+      if (ahead < -60) continue;
+      const d = Math.max(0, ahead);
+      if (!best || d < best.distance) best = { cp, distance: d };
+    }
+    return best;
+  }, [trip, progress]);
+
+  const gpsQuality = useMemo(() => {
+    const fix = phase === "navigating" || phase === "arrived" ? nav : gps;
+    return fix && !simulating ? gpsQualityOf(fix.accuracy) : null;
+  }, [phase, nav, gps, simulating]);
 
   return {
     trip,
@@ -525,6 +598,10 @@ export function useJourney(opts: { toast: (msg: string) => void; celebrate: (c: 
     simRate,
     setSimRate,
     busy,
+    offRoute,
+    smoothSpeed,
+    nextTreasure,
+    gpsQuality,
     nextStep,
     startGps,
     plan,
