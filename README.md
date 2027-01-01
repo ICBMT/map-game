@@ -82,10 +82,15 @@ Prerequisites: Node 20+ and a PostgreSQL database.
 
 ```bash
 npm install
-cp .env.example .env   # or export DATABASE_URL=postgres://user:pass@localhost:5432/wanderquest
-npx drizzle-kit push   # create tables from src/db/schema.ts
-npm run dev            # http://localhost:3000  (GPS works on localhost)
+createdb map_game_arena_db          # one-time: create the local database
+cp .env.example .env                # DATABASE_URL points at map_game_arena_db
+npx drizzle-kit push                # create tables from src/db/schema.ts
+npm run dev                         # http://localhost:3000  (GPS works on localhost)
 ```
+
+No `DATABASE_URL` set? The app and drizzle-kit both default to
+`postgresql://postgres:postgres@127.0.0.1:5432/map_game_arena_db`, so a stock
+local Postgres works with zero configuration.
 
 Production:
 

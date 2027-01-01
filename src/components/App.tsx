@@ -81,6 +81,7 @@ export default function App() {
   const [mic, setMic] = useState(false);
   const [heard, setHeard] = useState("");
   const [tipIdx, setTipIdx] = useState(0);
+  const [sheetOpen, setSheetOpen] = useState(true);
 
   const toast = useCallback((text: string) => setToast({ text, id: Date.now() }), []);
   const refresh = useCallback(() => {
@@ -211,6 +212,7 @@ export default function App() {
     }
     setPendingDest(null);
     setFollow(true);
+    setSheetOpen(true);
     await j.plan(point, dest.point, dest.name, mode);
   };
 
@@ -449,7 +451,7 @@ export default function App() {
           <span className="level-badge small" style={{ "--p": lv.progress } as React.CSSProperties}>
             <span>{lv.level}</span>
           </span>
-          <span className="text-left leading-tight">
+          <span className="chip-text text-left leading-tight">
             <b className="tnum block text-sm">{profile?.player.xp ?? 0} XP</b>
             <span className="muted text-xs">🪙 {profile?.player.coins ?? 0}</span>
           </span>
@@ -493,7 +495,36 @@ export default function App() {
 
       {/* Planning panel */}
       {(phase === "idle" || phase === "planning" || phase === "preview") && (
-        <section className="panel sheet">
+        <section className={`panel sheet ${sheetOpen ? "" : "collapsed"}`}>
+          <button
+            className="btn ghost sheet-toggle"
+            onClick={() => setSheetOpen((v) => !v)}
+            aria-expanded={sheetOpen}
+            aria-label={sheetOpen ? "Collapse panel" : "Expand panel"}
+            title={sheetOpen ? "Hide panel to see the map" : "Show panel"}
+          >
+            {sheetOpen ? "▾" : "▴"}
+          </button>
+          {!sheetOpen && (
+            <div className="fade-up pr-10" key={`collapsed-${phase}`}>
+              {phase === "planning" && (
+                <p className="flex items-center gap-2 text-sm font-bold"><span className="spinner" aria-hidden /> Planning your adventure…</p>
+              )}
+              {phase === "preview" && trip && (
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <b className="block truncate text-sm">{trip.toName}</b>
+                    <span className="muted tnum text-xs">💎 {openTreasure} treasures · 🎁 epic chest</span>
+                  </div>
+                  <button className="btn small primary" disabled={j.busy} onClick={() => startTrip(false)}>▶ Start</button>
+                </div>
+              )}
+              {phase === "idle" && (
+                <p className="text-sm"><b>🗺️ Plan a trip</b> <span className="muted">— tap ▴ to search a destination</span></p>
+              )}
+            </div>
+          )}
+          <div className={sheetOpen ? "" : "hidden"}>
           {phase === "idle" && (
             <div className="space-y-3 fade-up" key="idle">
               {pendingDest ? (
@@ -509,7 +540,7 @@ export default function App() {
                 </>
               ) : (
                 <>
-                  <div>
+                  <div className="pr-9">
                     <h1 className="text-[1.35rem] font-black leading-tight">Where to, explorer?</h1>
                     <p className="muted text-sm">Rare gems along the way, optional side quests, and an epic chest waiting at the end.</p>
                   </div>
@@ -571,7 +602,7 @@ export default function App() {
 
           {phase === "preview" && trip && shownRoute && (
             <div className="space-y-3 fade-up" key="preview">
-              <div>
+              <div className="pr-9">
                 <h2 className="truncate text-xl font-black">{trip.toName}</h2>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   <span className="chip tnum">⏱ {formatDuration(shownRoute.duration)}</span>
@@ -600,6 +631,7 @@ export default function App() {
               <button className="btn ghost small w-full" onClick={end}>Cancel trip</button>
             </div>
           )}
+          </div>
         </section>
       )}
 

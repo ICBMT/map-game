@@ -227,7 +227,7 @@ const MapView = forwardRef<MapHandle, MapProps>(function MapView(props, ref) {
     extraMarkers.current = [];
     const add = (point: LngLat, emoji: string) =>
       extraMarkers.current.push(
-        new maplibregl.Marker({ element: pin("flag", emoji), anchor: "bottom-left" }).setLngLat(point).addTo(map),
+        new maplibregl.Marker({ element: pin("flag", `<span class="flag-inner">${emoji}</span>`), anchor: "bottom-left" }).setLngLat(point).addTo(map),
       );
     if (props.destination) add(props.destination, "🏁");
     props.questSpots?.forEach((q) => add(q, "❓"));
