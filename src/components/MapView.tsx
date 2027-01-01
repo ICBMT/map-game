@@ -2,10 +2,11 @@
 
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useCallback, useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { RARITY, VEHICLES } from "@/lib/game";
 import { circlePolygon } from "@/lib/geo";
 import { applyTextures, buildStyle, themeById, tuneBuildings, type ThemeId } from "@/lib/client/themes";
+import { TreasureLayer } from "@/lib/client/threeGems";
 import type { Checkpoint, LngLat } from "@/lib/types";
 
 export interface MapHandle {
@@ -17,7 +18,6 @@ export interface MapHandle {
 }
 
 export interface MapProps {
-  ref?: Ref<MapHandle>;
   themeId: ThemeId;
   threeD: boolean;
   route?: LngLat[];
@@ -50,13 +50,16 @@ function pin(className: string, html: string) {
   return el;
 }
 
-export default function MapView(props: MapProps) {
+const MapView = forwardRef<MapHandle, MapProps>(function MapView(props, ref) {
   const holder = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const latest = useRef(props);
   const markers = useRef(new Map<string, maplibregl.Marker>());
   const playerMarker = useRef<{ marker: maplibregl.Marker; vehicle: string } | null>(null);
   const extraMarkers = useRef<maplibregl.Marker[]>([]);
+  // Three.js crystal layer; DOM emoji markers are only a fallback if it fails.
+  const gemLayer = useRef<TreasureLayer | null>(null);
+  const [threeReady, setThreeReady] = useState(false);
 
   useEffect(() => {
     latest.current = props;
@@ -114,6 +117,20 @@ export default function MapView(props: MapProps) {
       tuneBuildings(map, themeById(latest.current.themeId), !!latest.current.navigating);
       applyTerrain();
       syncData();
+      // (Re)add the Three.js treasure crystals — theme switches reload the style.
+      try {
+        if (!map.getLayer("treasure-3d")) {
+          gemLayer.current ??= new TreasureLayer();
+          map.addLayer(gemLayer.current as unknown as maplibregl.CustomLayerInterface, "road-label");
+        }
+        gemLayer.current?.setFeatures((latest.current.checkpoints ?? []).filter((c) => !c.collected));
+        setThreeReady(true);
+        for (const m of markers.current.values()) m.remove();
+        markers.current.clear();
+      } catch (e) {
+        console.warn("treasure-3d layer unavailable:", e);
+        setThreeReady(false);
+      }
     });
     map.on("error", (e) => console.warn("map:", e.error?.message));
     map.on("contextmenu", (e) => latest.current.onPick?.([e.lngLat.lng, e.lngLat.lat]));
@@ -172,10 +189,15 @@ export default function MapView(props: MapProps) {
 
   useEffect(syncData, [props.route, props.preview, props.trail, props.checkpoints, syncData]);
 
-  // Reward markers.
+  // Keep the Three.js crystals in sync with open rewards.
+  useEffect(() => {
+    gemLayer.current?.setFeatures((props.checkpoints ?? []).filter((c) => !c.collected));
+  }, [props.checkpoints]);
+
+  // Reward markers — fallback only, used until/unless the 3D layer is live.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || threeReady) return;
     const open = (props.checkpoints ?? []).filter((c) => !c.collected);
     const ids = new Set(open.map((c) => c.id));
     for (const [id, m] of markers.current) {
@@ -195,7 +217,7 @@ export default function MapView(props: MapProps) {
         new maplibregl.Marker({ element: el, anchor: "bottom", opacityWhenCovered: "0.6" }).setLngLat([c.lng, c.lat]).addTo(map),
       );
     }
-  }, [props.checkpoints]);
+  }, [props.checkpoints, threeReady]);
 
   // Destination and quest flags.
   useEffect(() => {
@@ -205,7 +227,7 @@ export default function MapView(props: MapProps) {
     extraMarkers.current = [];
     const add = (point: LngLat, emoji: string) =>
       extraMarkers.current.push(
-        new maplibregl.Marker({ element: pin("flag", emoji), anchor: "bottom-left" }).setLngLat(point).addTo(map),
+        new maplibregl.Marker({ element: pin("flag", `<span class="flag-inner">${emoji}</span>`), anchor: "bottom-left" }).setLngLat(point).addTo(map),
       );
     if (props.destination) add(props.destination, "🏁");
     props.questSpots?.forEach((q) => add(q, "❓"));
@@ -250,7 +272,7 @@ export default function MapView(props: MapProps) {
   }, [props.player, props.vehicle, props.follow, props.navigating, props.threeD]);
 
   useImperativeHandle(
-    props.ref,
+    ref,
     () => ({
       flyTo: (point, zoom = 15.5) =>
         mapRef.current?.flyTo({ center: point, zoom, pitch: latest.current.threeD ? 55 : 0, duration: 1800 }),
@@ -277,5 +299,17 @@ export default function MapView(props: MapProps) {
     [],
   );
 
-  return <div ref={holder} className="map-holder" data-pixel={themeById(props.themeId).pixel ? "1" : undefined} />;
-}
+  // Pixelated rendering for the Blockworld theme (set imperatively; the
+  // holder div itself is created once by the map effect above).
+  const themeId = props.themeId;
+  useEffect(() => {
+    const el = holder.current;
+    if (!el) return;
+    if (themeById(themeId).pixel) el.dataset.pixel = "1";
+    else delete el.dataset.pixel;
+  }, [themeId]);
+
+  return <div ref={holder} className="map-holder" />;
+});
+
+export default MapView;

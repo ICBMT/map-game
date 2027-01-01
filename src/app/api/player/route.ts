@@ -12,12 +12,15 @@ async function profile(p: typeof players.$inferSelect): Promise<Profile> {
   const ids = mine.map((t) => t.id);
   const cps = ids.length ? await db.select().from(checkpoints).where(inArray(checkpoints.tripId, ids)) : [];
   const got = cps.filter((c) => c.collectedAt);
+  const perTrip = new Map<string, number>();
+  for (const c of got) perTrip.set(c.tripId, (perTrip.get(c.tripId) ?? 0) + 1);
   const stats = {
     trips: mine.filter((t) => t.status === "completed").length,
     distanceM: mine.reduce((a, t) => a + t.distanceM, 0),
     collected: got.length,
     quests: got.filter((c) => c.kind === "relic").length,
     legendary: got.filter((c) => c.rarity === "legendary").length,
+    bestHaul: Math.max(0, ...perTrip.values()),
   };
   const collection = new Map<string, Profile["collection"][number]>();
   for (const c of got) {
